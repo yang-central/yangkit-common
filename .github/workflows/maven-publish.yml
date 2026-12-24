@@ -11,9 +11,11 @@ permissions:
 
 jobs:
   bundle:
-    if: github.event_name == 'push' || !github.event.release.prerelease
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'release' && !github.event.release.draft && !github.event.release.prerelease)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,7 +57,7 @@ jobs:
           done < <(find . -name '*.jar' -o -name '*.pom')
           test "$(find . -name '*.asc' | wc -l)" -eq 4
 
-      - name: Upload to Central Portal for manual publication
+      - name: Publish to Maven Central and wait for PUBLISHED
         if: github.event_name == 'release'
         env:
           CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
@@ -67,4 +69,6 @@ jobs:
           : "${CENTRAL_PASSWORD:?Missing Central token password}"
           : "${MAVEN_GPG_KEY:?Missing signing key}"
           : "${MAVEN_GPG_PASSPHRASE:?Missing signing passphrase}"
-          mvn -B -ntp -Pyangkit,central clean deploy
+          mvn -B -ntp -Pyangkit,central \
+            -DautoPublish=true -DwaitUntil=published \
+            -DwaitMaxTime=3600 -DwaitPollingInterval=15 clean deploy
