@@ -1,0 +1,68 @@
+name: Maven Central
+
+on:
+  push:
+    branches: ['release/**']
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    if: github.event_name == 'push' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          server-id: central
+          server-username: CENTRAL_USERNAME
+          server-password: CENTRAL_PASSWORD
+
+      - name: Check release version
+        run: |
+          version=$(python3 -c 'import xml.etree.ElementTree as ET; print(ET.parse("pom.xml").findtext("{*}version"))')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            [[ "$GITHUB_REF" == "refs/tags/v$version" ]]
+          fi
+
+      - name: Rehearse signing and bundling without upload
+        if: github.event_name == 'push'
+        run: |
+          export GNUPGHOME="$(mktemp -d)"
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+          export MAVEN_GPG_PASSPHRASE="$(openssl rand -hex 24)"
+          gpg --batch --pinentry-mode loopback --passphrase-fd 0 \
+            --quick-generate-key 'CI rehearsal <ci@example.invalid>' rsa2048 sign 1d <<< "$MAVEN_GPG_PASSPHRASE"
+          MAVEN_GPG_KEY=$(gpg --batch --pinentry-mode loopback --passphrase-fd 0 \
+            --armor --export-secret-keys <<< "$MAVEN_GPG_PASSPHRASE")
+          export MAVEN_GPG_KEY
+          mvn -B -ntp -Pyangkit,central -DskipUpload=true clean deploy
+          unzip -q target/central-publishing/central-bundle.zip -d "$RUNNER_TEMP/bundle"
+          cd "$RUNNER_TEMP/bundle"
+          while IFS= read -r file; do
+            gpg --batch --verify "$file.asc" "$file"
+          done < <(find . -name '*.jar' -o -name '*.pom')
+          test "$(find . -name '*.asc' | wc -l)" -eq 4
+
+      - name: Upload to Central Portal for manual publication
+        if: github.event_name == 'release'
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+          MAVEN_GPG_KEY: ${{ secrets.MAVEN_GPG_KEY }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
+        run: |
+          : "${CENTRAL_USERNAME:?Missing Central token username}"
+          : "${CENTRAL_PASSWORD:?Missing Central token password}"
+          : "${MAVEN_GPG_KEY:?Missing signing key}"
+          : "${MAVEN_GPG_PASSPHRASE:?Missing signing passphrase}"
+          mvn -B -ntp -Pyangkit,central clean deploy
