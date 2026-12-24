@@ -23,11 +23,13 @@ jobs:
           distribution: temurin
           java-version: '17'
           server-id: central
-          server-username: CENTRAL_USERNAME
-          server-password: CENTRAL_PASSWORD
+          server-username-env-var: CENTRAL_USERNAME
+          server-password-env-var: CENTRAL_PASSWORD
 
-      - name: Check release version
+      - name: Check Maven credential references and release version
         run: |
+          grep -Fq '${env.CENTRAL_USERNAME}' "$HOME/.m2/settings.xml"
+          grep -Fq '${env.CENTRAL_PASSWORD}' "$HOME/.m2/settings.xml"
           version=$(python3 -c 'import xml.etree.ElementTree as ET; print(ET.parse("pom.xml").findtext("{*}version"))')
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           if [[ "$GITHUB_EVENT_NAME" == release ]]; then
